@@ -14,7 +14,7 @@
   whole page and everything typed is recorded, documents included; only password fields are masked
   and only `[data-secret]` / `.csa-secret` blocks (an API key shown in clear) are blanked.
   `data-mask-inputs="sensitive"`: inputs in clear except passwords, emails, phone numbers, payment
-  and one-time-code fields and anything whose name looks like a secret. `data-mask-text` masks page text under a selector (`*` = all).
+  and one-time-code fields and anything whose name looks like a secret. `data-mask-text` masks page text under a selector (`*` = all), and the fields inside it.
   Chunks: every 30 s or ~256 KB (the first one carries the Meta event with its full snapshot), gzip in the browser, POST /r (replay-delivery.ts keeps them alive
   through a page change, retries a failed chunk up to 5 times and takes a fresh snapshot if one is
   lost for good). JS errors are recorded as `error` custom events (message sanitized, 20 per session
@@ -38,6 +38,10 @@ import { chunkDelivery, REPLAY_BATCH_BYTES, type Answer } from "./replay-deliver
     if (!el) return true;
     const i = el as HTMLInputElement;
     return (i.type ?? "").toLowerCase() === "password" || /password/.test((i.getAttribute?.("autocomplete") ?? "").toLowerCase()) || !!el.closest?.("[data-secret], .csa-secret");
+  };
+  const inMasked = (el: HTMLElement | null) => {
+    if (!el || !maskText) return false;
+    try { return !!el.closest?.(maskText); } catch { return false; }
   };
   const SECRET = /pass|secret|token|api.?key|card|cvc|cvv|iban|ssn|otp/i;
   const sensitive = (el: HTMLElement | null) => {
@@ -153,8 +157,11 @@ import { chunkDelivery, REPLAY_BATCH_BYTES, type Answer } from "./replay-deliver
         if (size >= REPLAY_BATCH_BYTES) flush();
       },
       maskAllInputs: true,
-      maskInputFn: passwordsOnly ? (text: string, el: HTMLElement | null) => (password(el) ? "*".repeat(text.length) : text)
-        : sensitiveOnly ? (text: string, el: HTMLElement | null) => (sensitive(el) ? "*".repeat(text.length) : text) : undefined,
+      /* A field inside a `data-mask-text` region is masked too: rrweb's maskTextSelector covers text
+         nodes only, so a value typed in a form under the selector was recorded in clear while the
+         same value shown as text was masked. An invalid selector masks nothing extra. */
+      maskInputFn: passwordsOnly ? (text: string, el: HTMLElement | null) => (password(el) || inMasked(el) ? "*".repeat(text.length) : text)
+        : sensitiveOnly ? (text: string, el: HTMLElement | null) => (sensitive(el) || inMasked(el) ? "*".repeat(text.length) : text) : undefined,
       maskTextSelector: maskText || undefined,
       blockSelector: passwordsOnly ? ".csa-secret, [data-secret]" : ".csa-private, .ph-no-capture, [data-private]",
       slimDOMOptions: "all",
